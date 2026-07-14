@@ -1,4 +1,3 @@
-
 """
 this script converts the wig file (ribosome profiling) into training datasets
 """
@@ -15,6 +14,7 @@ def fasta_iter(fasta_name):
     """
     given a fasta file, yield tuples of header, sequence
     """
+    print(f"[FASTA] Opening file: {fasta_name}")
     with open(fasta_name) as fasta_file:
         # ditch the boolean (x[0]) and just keep the header or sequence since
         # we know they alternate.
@@ -22,7 +22,7 @@ def fasta_iter(fasta_name):
         for header in faiter:
             header = header.__next__()[1:].strip() # drop the ">"
             seq = "".join(s.strip() for s in faiter.__next__()) # join all sequences
-            print("Sequence loaded.", header)
+            print(f" -> [FASTA] Sequence loaded successfully. Header: {header} | Length: {len(seq)}")
             yield header, seq
 
 
@@ -33,41 +33,69 @@ def read_wig(filename):
     read forward and reverse direction seperately
     Ribo: total number of ribosomes for data normalization (Amin & Zhang et al.,2021)
     '''
+    print(f"\n[WIG] Starting execution of read_wig for template filename: {filename}")
     
     # read forward direction
+    f_file = filename + '_f.wig'
+    print(f"[WIG] Reading Forward file: {f_file}")
     wig1 = {}
     chrom_all = []
-    with open(filename + '_f.wig', 'r') as read_file:
+    with open(f_file, 'r') as read_file:
         lines = read_file.readlines()
+        print(f" -> Total lines read from forward wig: {len(lines)}")
+        read = []
         for j in range(1, len(lines)):
             if lines[j][0] == 'f':
-                chrom_all.append(lines[j].split(' ')[2].split('=')[1].replace('chr', ''))
+                new_chrom = lines[j].split(' ')[2].split('=')[1].replace('chr', '').strip()
+                chrom_all.append(new_chrom)
                 if j > 2:
+                    print(f"   * Storing forward data for Chromosome: '{chrom_all[-2]}' | Total data points: {len(read)}")
                     wig1[chrom_all[-2]] = np.array(read)
                 read = []
             else:
                 read.append(float(lines[j]))
-    wig1[chrom_all[-1]] = np.array(read)
+    if chrom_all:
+        print(f"   * Storing final forward data for Chromosome: '{chrom_all[-1]}' | Total data points: {len(read)}")
+        wig1[chrom_all[-1]] = np.array(read)
     
+    # read reverse direction
+    r_file = filename + '_r.wig'
+    print(f"[WIG] Reading Reverse file: {r_file}")
     wig2 = {}
     chrom_all = []
-    with open(filename + '_r.wig', 'r') as read_file:
+    with open(r_file, 'r') as read_file:
         lines = read_file.readlines()
+        print(f" -> Total lines read from reverse wig: {len(lines)}")
+        read = []
         for j in range(1, len(lines)):
             if lines[j][0] == 'f':
-                chrom_all.append(lines[j].split(' ')[2].split('=')[1].replace('chr', ''))
+                new_chrom = lines[j].split(' ')[2].split('=')[1].replace('chr', '').strip()
+                chrom_all.append(new_chrom)
                 if j > 2:
+                    print(f"   * Storing reverse data for Chromosome: '{chrom_all[-2]}' | Total data points: {len(read)}")
                     wig2[chrom_all[-2]] = np.array(read)
                 read = []
             else:
                 read.append(float(lines[j]))
-    wig2[chrom_all[-1]] = np.array(read)
+    if chrom_all:
+        print(f"   * Storing final reverse data for Chromosome: '{chrom_all[-1]}' | Total data points: {len(read)}")
+        wig2[chrom_all[-1]] = np.array(read)
         
+    print(f"[WIG] Merging Forward and Reverse arrays...")
     wig_total = {}
-    for c in wig1.keys():
+    for idx, c in enumerate(wig1.keys()):
+        print(f" -> Processing merge for Key [{idx}]: '{c}'")
+        if c not in wig2:
+            print(f" WARNING: Key '{c}' found in forward wig but NOT in reverse wig! This may cause a failure.")
+        
+        print(f"   * Forward shape for '{c}': {wig1[c].shape}")
+        print(f"   * Reverse shape for '{c}': {wig2[c].shape if c in wig2 else 'N/A'}")
+        
         wig_total[c] = np.vstack([np.zeros(wig1[c].shape), \
                              wig1[c], \
                              wig2[c]] ).transpose()
+        print(f"   * Merged vstack transpose shape for '{c}': {wig_total[c].shape}")
+        
     return wig_total
 
 
@@ -87,24 +115,26 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
     P_site: 14 for the Mohammad et al., eLife paper
     wsize: length of the context, default 40
     thres: use the top % of highly expressed genes
-
-    output:
-    x_c: feature variable, 0:40 is sequencing reads in the 40 bp window in condition1,
-        -40:0 is codon number in the window
-    y_c: sequencing read in the target position in condition 2
-    z_c: target position in the genome
-
-    comments:
-    x_y and y_c are log transformed
     '''
+    print(f"\n[TRAINING_GEN] Starting generation...")
+    print(f" -> Inputs information:")
+    print(f"   * my_data2 rows/features count: {len(my_data2)}")
+    print(f"   * Genome seq slice total length: {len(seq)}")
+    print(f"   * Dwig1 matrix shape: {Dwig1.shape} | Head (first 3 entries):\n{Dwig1[:3]}")
+    print(f"   * Dwig2 matrix shape: {Dwig2.shape} | Head (first 3 entries):\n{Dwig2[:3]}")
+    print(f"   * P_site offset: {P_site} | Window Size: {wsize} | Threshold Percentile: {thres}")
+
     x_c = []
     y_c = []
     z_c = []
     complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A'}
     
+    print("\n[TRAINING_GEN] Pass 1: Calculating Expression Threshold across genes...")
     RD_mean_list = []
     for i, data in enumerate(my_data2):
-        
+        if i % 500 == 0 and i > 0:
+            print(f"   * Pass 1: Evaluated {i}/{len(my_data2)} entries...")
+            
         # number of nt to add in the beginning and end
         n = 30
         gene_len = 200
@@ -113,19 +143,35 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
         if data[2] == 1:
             # positive strand
             if data[1] - data[0] > gene_len:
-                RD1 = Dwig1[(int(data[0]) - 1 - n) + P_site : int(data[1]) + n + P_site, 1]
+                start_idx = (int(data[0]) - 1 - n) + P_site
+                end_idx = int(data[1]) + n + P_site
+                RD1 = Dwig1[start_idx : end_idx, 1]
         else:
             # negtive strand
             if data[1] - data[0] > gene_len:
-                RD1 = Dwig1[(int(data[0]) - 1 - n) - P_site : int(data[1]) + n - P_site, 2]
+                start_idx = (int(data[0]) - 1 - n) - P_site
+                end_idx = int(data[1]) + n - P_site
+                RD1 = Dwig1[start_idx : end_idx, 2]
                 RD1 = RD1[::-1]
+                
         if data[1] - data[0] > gene_len:
             RD_mean_list.append(np.mean(RD1))
             
+    print(f" -> Total elements calculated in RD_mean_list: {len(RD_mean_list)}")
+    if len(RD_mean_list) == 0:
+        print(" WARNING: RD_mean_list is empty! No genes exceeded the length of 200.")
+        
     RD_thres1 = np.percentile(RD_mean_list, 100 - thres)
-    normal = 0.005/np.mean(RD_mean_list)
+    mean_of_means = np.mean(RD_mean_list)
+    normal = 0.005 / mean_of_means
+    print(f" -> Expression Threshold Value (RD_thres1): {RD_thres1}")
+    print(f" -> Data normalization factor (normal): {normal} (calculated from Mean of Means: {mean_of_means})")
 
+    print("\n[TRAINING_GEN] Pass 2: Extracting feature/target variables per gene...")
     for i, data in enumerate(my_data2):
+        if i % 100 == 0:
+            print(f"   * Pass 2 Loop: Processing feature extraction for record index i = {i}/{len(my_data2)}")
+            print(f"     Current Record Bounds -> Start: {data[0]}, End: {data[1]}, Strand: {data[2]}")
         
         # number of nt to add in the beginning and end
         n = 30
@@ -135,21 +181,36 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
         if data[2] == 1:
             # positive strand
             if data[1] - data[0] > gene_len:
-                RD1 = Dwig1[(int(data[0]) - 1 - n) + P_site : int(data[1]) + n + P_site, 1]
-                RD2 = Dwig2[(int(data[0]) - 1 - n) + P_site : int(data[1]) + n + P_site, 1]
+                start_idx = (int(data[0]) - 1 - n) + P_site
+                end_idx = int(data[1]) + n + P_site
+                
+                # Boundary check logging to spot out-of-bounds array slicing errors early
+                if start_idx < 0 or end_idx > Dwig1.shape[0]:
+                    print(f"     CRITICAL BOUNDS ALERT Positive Strand Index Error details:")
+                    print(f"     data[0]={data[0]}, data[1]={data[1]}, Dwig1 rows={Dwig1.shape[0]}, Target Slices=[{start_idx}:{end_idx}]")
+                
+                RD1 = Dwig1[start_idx : end_idx, 1]
+                RD2 = Dwig2[start_idx : end_idx, 1]
                 seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
         else:
             # negtive strand
             if data[1] - data[0] > gene_len:
-                RD1 = Dwig1[(int(data[0]) - 1 - n) - P_site : int(data[1]) + n - P_site, 2]
+                start_idx = (int(data[0]) - 1 - n) - P_site
+                end_idx = int(data[1]) + n - P_site
+                
+                if start_idx < 0 or end_idx > Dwig1.shape[0]:
+                    print(f"     CRITICAL BOUNDS ALERT Negative Strand Index Error details:")
+                    print(f"     data[0]={data[0]}, data[1]={data[1]}, Dwig1 rows={Dwig1.shape[0]}, Target Slices=[{start_idx}:{end_idx}]")
+                
+                RD1 = Dwig1[start_idx : end_idx, 2]
                 RD1 = RD1[::-1]
-                RD2 = Dwig2[(int(data[0]) - 1 - n) - P_site : int(data[1]) + n - P_site, 2]
+                RD2 = Dwig2[start_idx : end_idx, 2]
                 RD2 = RD2[::-1]
                 seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
                 seq_t = ''.join(complement.get(base, base) for base in reversed(seq_t))
         
         
-        if data[1] - data[0] > gene_len and np.mean(RD1) > RD_thres1:
+        if data[1] - data[0] > gene_len and np.mean(RD1) >= RD_thres1:
             codons = list(seq_t[n : n + 3] for n in range(0, len(seq_t), 3))
             codons_v = np.zeros((len(codons),))
             for m, codon in enumerate(codons):
@@ -163,6 +224,7 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
             rc2 = 32
             rc3 = 100
 
+            # Trace loop iteration inside window sizes
             for m in range(int(wsize/2), len(RD1) - int(wsize/2)):
                 # training variables
                 x_c.append(
@@ -177,6 +239,7 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                 # positions of the calculating codons
                 z_c.append([i, m])
 
+    print(f" -> Leaving generate_training. Extracted Sample Sizes: x_c length={len(x_c)}, y_c length={len(y_c)}, z_c length={len(z_c)}")
     return x_c, y_c, z_c
 
 
@@ -201,6 +264,15 @@ def main():
                 
     args = parser.parse_args()
 
+    print("\n==================== ARGUMENTS RECEIVED ====================")
+    print(f"Window Size (-w): {args.wsize}")
+    print(f"Threshold Percentile (-th): {args.threshold}")
+    print(f"Data Directory (-d): {args.data_dir}")
+    print(f"Reference File Name Base (-r): {args.reference}")
+    print(f"P-Site Offset (-p): {args.psite}")
+    print(f"Target File Name Base (-t): {args.target}")
+    print("============================================================\n")
+
     filepath = {'exp1': args.reference,
                 'exp2': args.target,
                 'x_input': 'xc.txt',
@@ -208,48 +280,77 @@ def main():
                 'z_index': 'zc.txt',
                 'y_pred': 'ypred.txt',
                 }
-    parpath = os.path.dirname(os.getcwd())
+    
+    current_wd = os.getcwd()
+    parpath = os.path.dirname(current_wd)
     datapath = parpath + '/datasets/' + args.data_dir + '/'
+    
+    print(f"[PATH CONFIG] Working Directory: {current_wd}")
+    print(f"[PATH CONFIG] Parent Directory: {parpath}")
+    print(f"[PATH CONFIG] Target Datapath Folder: {datapath}")
+    
     for key in filepath.keys():
         filepath[key] = datapath + filepath[key]
+        print(f"   * Destination Path Map -> key '{key}': {filepath[key]}")
     
+    print(f"\n[FS] Scanning directory listing for path: {datapath}")
     all_files = os.listdir(datapath)
     fasta_file = [f for f in all_files if f.endswith('.fasta')]
     gff_file = [f for f in all_files if f.endswith('.gff3')]
+    
+    print(f" -> Found FASTA files: {fasta_file}")
+    print(f" -> Found GFF3 files: {gff_file}")
 
     # load codon table
+    print(f"\n[JSON] Loading codon table file 'codon_table.json'...")
     with open('codon_table.json') as f:
         Ctable = json.load(f)
+        print(f" -> Codon table parsed successfully. Total items: {len(Ctable)}")
+        print(f" -> Head of codon table (first 5 elements): {Ctable[:5]}")
         
     complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A'}
 
     # load ribosome footprints
     print("---------------------------------------------")
     print("Loading ribosome densities.")
+    print("[RUN] Executing read_wig for filepath['exp1']")
     Dwig1 = read_wig(filepath['exp1'])
+    print("[RUN] Executing read_wig for filepath['exp2']")
     Dwig2 = read_wig(filepath['exp2'])
     print("Finish reading the ribosome footprints.")
+    print(f" -> Loaded Dwig1 keys count: {len(Dwig1.keys())} | Keys found: {list(Dwig1.keys())}")
+    print(f" -> Loaded Dwig2 keys count: {len(Dwig2.keys())} | Keys found: {list(Dwig2.keys())}")
 
     # load genome sequences
     print("---------------------------------------------")
     print("Loading genome sequences.")
     seq_dict = {}
-    for record in SeqIO.parse(datapath + fasta_file[0], "fasta"):
+    fasta_target_path = datapath + fasta_file[0]
+    print(f"[FASTA] Parsing records sequentially from: {fasta_target_path}")
+    for record in SeqIO.parse(fasta_target_path, "fasta"):
         seq_dict[record.id] = record.seq
-        print(record.id + " len is " + str(len(record.seq)))
+        print("   * " + record.id + " len is " + str(len(record.seq)))
 
     # generate training datasets
     print("---------------------------------------------")
+    print("[MAIN] Preparing to loop over seq_dict keys for data extraction processing...")
     x_c_total = []
     y_c_total = []
     z_c_total = []
     z_gene = 0
-    for key in seq_dict.keys():
+    
+    for key_idx, key in enumerate(seq_dict.keys()):
+        print(f"\n==================== CHROMOSOME KEY LOOP [{key_idx+1}/{len(seq_dict.keys())}]: '{key}' ====================")
         if key != 'Mito':
             limit_info = dict(gff_id=[key], gff_type=["CDS"])
-            in_handle = open(datapath + gff_file[0])
+            gff_target_path = datapath + gff_file[0]
+            print(f" -> Opening GFF handle for file: {gff_target_path} targeting key: '{key}'")
+            in_handle = open(gff_target_path)
             gff_data = []
+            
+            print(" -> Parsing GFF structures via BCBio...")
             for rec in GFF.parse(in_handle, limit_info=limit_info):
+                print(f"   * Record structure details: ID={rec.id}, Total features detected={len(rec.features)}")
                 for j in range(len(rec.features)):
                     # position need to plus 1 before passing to the generate training set function
                     # seq[start.position: end.position] is the right index for the DNA sequence
@@ -257,27 +358,65 @@ def main():
                                      rec.features[j].location.end.position,
                                      rec.features[j].location.strand])
             in_handle.close()
+            
             gff_data = np.array(gff_data)
+            print(f" -> Created GFF data numpy array. Matrix shape dimensions: {gff_data.shape}")
+            if gff_data.size > 0:
+                print(f"   * Head of gff_data (up to 3 rows):\n{gff_data[:3]}")
+            else:
+                print("   * WARNING: gff_data matrix is completely EMPTY for this key.")
 
+            # Safety diagnostic verification step before running matrix slices downstream
+            if key not in Dwig1 or key not in Dwig2:
+                print(f" ERROR WARNING: Sequence key '{key}' was NOT found inside the parsed WIG structures!")
+                print(f"   * Dwig1 keys available: {list(Dwig1.keys())}")
+                print(f"   * Dwig2 keys available: {list(Dwig2.keys())}")
+                print(f" Execution is highly likely to crash on the next line due to a KeyError.")
+
+            print(f" -> Launching generate_training on key content for '{key}'")
             x_c, y_c, z_c = generate_training(gff_data, seq_dict[key], Dwig1[key], Dwig2[key], args.wsize, Ctable, int(args.psite),
                                               float(args.threshold))
+            
+            print(f" -> Appending key output batches back to global collector arrays...")
             x_c_total = x_c_total + x_c
             y_c_total = y_c_total + y_c
             z_c_total = z_c_total + z_c
-            z_gene += len(np.unique(np.array(z_c)[:, 0]))
+            
+            if len(z_c) > 0:
+                unique_genes_count = len(np.unique(np.array(z_c)[:, 0]))
+                z_gene += unique_genes_count
+                print(f" -> Key Batch complete. Added {unique_genes_count} unique genes. Global unique gene count: {z_gene}")
+            else:
+                print(" -> Key Batch complete. No samples were extracted (z_c was empty).")
+        else:
+            print(f" -> Skipping key execution target match rule: Found value '{key}' (Mito Exception)")
 
+    print("\n==================== DATA COMPILATION & SAVE PHASE ====================")
+    print("Converting unified lists to comprehensive NumPy matrix blocks...")
+    print(f" -> Size information before conversion: x_c_total len={len(x_c_total)}, y_c_total len={len(y_c_total)}, z_c_total len={len(z_c_total)}")
+    
     x_c_total = np.array(x_c_total)
     y_c_total = np.array(y_c_total)
     z_c_total = np.array(z_c_total)
+    
+    print(f" -> Converted structure shapes:")
+    print(f"   * x_c_total matrix shape: {x_c_total.shape}")
+    print(f"   * y_c_total matrix shape: {y_c_total.shape}")
+    print(f"   * z_c_total matrix shape: {z_c_total.shape}")
+    
     print(f"Finish generating the training datasets. Number of unique genes is {z_gene}")
 
+    print(f"\n[IO] Writing outputs out onto storage disk locations...")
+    print(f" -> Saving x_input path: {filepath['x_input']}")
     np.savetxt(filepath['x_input'], x_c_total, delimiter="\t")
+    
+    print(f" -> Saving y_output path: {filepath['y_output']}")
     np.savetxt(filepath['y_output'], y_c_total, delimiter="\t")
+    
+    print(f" -> Saving z_index path: {filepath['z_index']}")
     np.savetxt(filepath['z_index'], z_c_total, delimiter="\t")
     
-    print(f"Datasets saved. Number of samples is {len(x_c)}.")
-
-    
+    print(f"\nDatasets saved completely. Total sample dataset size is {len(x_c_total)} items.")
 
 if __name__ == '__main__':
     main()
