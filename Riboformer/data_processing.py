@@ -161,9 +161,16 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
     if len(RD_mean_list) == 0:
         print(" WARNING: RD_mean_list is empty! No genes exceeded the length of 200.")
         
-    RD_thres1 = np.percentile(RD_mean_list, 100 - thres)
-    mean_of_means = np.mean(RD_mean_list)
-    normal = 0.005 / mean_of_means
+    if len(RD_mean_list) == 0:
+        print(" -> WARNING: RD_mean_list is empty! No genes exceeded the length filter. Setting defaults to prevent crash.")
+        RD_thres1 = 0.0
+        mean_of_means = 0.0
+        normal = 1.0
+    else:
+        RD_thres1 = np.percentile(RD_mean_list, 100 - thres)
+        mean_of_means = np.mean(RD_mean_list)
+        normal = 0.005 / mean_of_means
+
     print(f" -> Expression Threshold Value (RD_thres1): {RD_thres1}")
     print(f" -> Data normalization factor (normal): {normal} (calculated from Mean of Means: {mean_of_means})")
 
