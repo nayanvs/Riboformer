@@ -181,30 +181,47 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
         if data[2] == 1:
             # positive strand
             if data[1] - data[0] > gene_len:
-                start_idx = (int(data[0]) - 1 - n) + P_site
-                end_idx = int(data[1]) + n + P_site
+                target_start = (int(data[0]) - 1 - n) + P_site
+                target_end = int(data[1]) + n + P_site
                 
-                # Boundary check logging to spot out-of-bounds array slicing errors early
-                if start_idx < 0 or end_idx > Dwig1.shape[0]:
-                    print(f"     CRITICAL BOUNDS ALERT Positive Strand Index Error details:")
-                    print(f"     data[0]={data[0]}, data[1]={data[1]}, Dwig1 rows={Dwig1.shape[0]}, Target Slices=[{start_idx}:{end_idx}]")
+                # Safely map to the available boundary matrix scale
+                valid_start = max(0, target_start)
+                valid_end = min(Dwig1.shape[0], target_end)
                 
-                RD1 = Dwig1[start_idx : end_idx, 1]
-                RD2 = Dwig2[start_idx : end_idx, 1]
+                # Extract valid slices
+                RD1 = Dwig1[valid_start : valid_end, 1]
+                RD2 = Dwig2[valid_start : valid_end, 1]
+                
+                # Pad out-of-bound spaces back to normal dimensions
+                pad_before = valid_start - target_start
+                pad_after = target_end - valid_end
+                if pad_before > 0 or pad_after > 0:
+                    RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
+                    RD2 = np.pad(RD2, (pad_before, pad_after), mode='constant', constant_values=0)
+                
                 seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
         else:
             # negtive strand
             if data[1] - data[0] > gene_len:
-                start_idx = (int(data[0]) - 1 - n) - P_site
-                end_idx = int(data[1]) + n - P_site
+                target_start = (int(data[0]) - 1 - n) - P_site
+                target_end = int(data[1]) + n - P_site
                 
-                if start_idx < 0 or end_idx > Dwig1.shape[0]:
-                    print(f"     CRITICAL BOUNDS ALERT Negative Strand Index Error details:")
-                    print(f"     data[0]={data[0]}, data[1]={data[1]}, Dwig1 rows={Dwig1.shape[0]}, Target Slices=[{start_idx}:{end_idx}]")
+                # Safely map to the available boundary matrix scale
+                valid_start = max(0, target_start)
+                valid_end = min(Dwig1.shape[0], target_end)
                 
-                RD1 = Dwig1[start_idx : end_idx, 2]
+                # Extract valid slices
+                RD1 = Dwig1[valid_start : valid_end, 2]
+                RD2 = Dwig2[valid_start : valid_end, 2]
+                
+                # Pad out-of-bound spaces back to normal dimensions
+                pad_before = valid_start - target_start
+                pad_after = target_end - valid_end
+                if pad_before > 0 or pad_after > 0:
+                    RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
+                    RD2 = np.pad(RD2, (pad_before, pad_after), mode='constant', constant_values=0)
+                
                 RD1 = RD1[::-1]
-                RD2 = Dwig2[start_idx : end_idx, 2]
                 RD2 = RD2[::-1]
                 seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
                 seq_t = ''.join(complement.get(base, base) for base in reversed(seq_t))
