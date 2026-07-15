@@ -30,7 +30,7 @@ def fasta_iter(fasta_name):
 def read_wig(filename):
     '''
     read wig file from filename
-    read forward and reverse direction seperately
+    read forward and reverse direction separately
     Ribo: total number of ribosomes for data normalization (Amin & Zhang et al.,2021)
     '''
     print(f"\n[WIG] Starting execution of read_wig for template filename: {filename}")
@@ -139,28 +139,41 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
         n = 30
         gene_len = 200
         
-        # 3' is aligned
-        if data[2] == 1:
-            # positive strand
-            if data[1] - data[0] > gene_len:
-                start_idx = (int(data[0]) - 1 - n) + P_site
-                end_idx = int(data[1]) + n + P_site
-                RD1 = Dwig1[start_idx : end_idx, 1]
-        else:
-            # negtive strand
-            if data[1] - data[0] > gene_len:
-                start_idx = (int(data[0]) - 1 - n) - P_site
-                end_idx = int(data[1]) + n - P_site
-                RD1 = Dwig1[start_idx : end_idx, 2]
+        # Only evaluate genes that pass the length filter
+        if data[1] - data[0] > gene_len:
+            # 3' is aligned
+            if data[2] == 1:
+                # positive strand
+                target_start = (int(data[0]) - 1 - n) + P_site
+                target_end = int(data[1]) + n + P_site
+                
+                valid_start = max(0, target_start)
+                valid_end = min(Dwig1.shape[0], target_end)
+                RD1 = Dwig1[valid_start : valid_end, 1]
+                
+                pad_before = valid_start - target_start
+                pad_after = target_end - valid_end
+                if pad_before > 0 or pad_after > 0:
+                    RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
+            else:
+                # negative strand
+                target_start = (int(data[0]) - 1 - n) - P_site
+                target_end = int(data[1]) + n - P_site
+                
+                valid_start = max(0, target_start)
+                valid_end = min(Dwig1.shape[0], target_end)
+                RD1 = Dwig1[valid_start : valid_end, 2]
+                
+                pad_before = valid_start - target_start
+                pad_after = target_end - valid_end
+                if pad_before > 0 or pad_after > 0:
+                    RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
                 RD1 = RD1[::-1]
                 
-        if data[1] - data[0] > gene_len:
             RD_mean_list.append(np.mean(RD1))
             
     print(f" -> Total elements calculated in RD_mean_list: {len(RD_mean_list)}")
-    if len(RD_mean_list) == 0:
-        print(" WARNING: RD_mean_list is empty! No genes exceeded the length of 200.")
-        
+    
     if len(RD_mean_list) == 0:
         print(" -> WARNING: RD_mean_list is empty! No genes exceeded the length filter. Setting defaults to prevent crash.")
         RD_thres1 = 0.0
@@ -206,21 +219,21 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                     RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
                     RD2 = np.pad(RD2, (pad_before, pad_after), mode='constant', constant_values=0)
                 
-                # --- SAFE SEQUENCE SLICING & PADDING ---
+                # --- CORRECT SEQUENCE SLICING (NOT SHIFTED BY P_SITE) ---
                 seq_start = int(data[0]) - 1 - n
                 seq_end = int(data[1]) + n
+                
                 valid_seq_start = max(0, seq_start)
                 valid_seq_end = min(len(seq), seq_end)
                 
-                # Slice only valid string bounds
                 seq_t_slice = str(seq[valid_seq_start : valid_seq_end])
                 
-                # Reconstruct padded sequence matching the densities
+                # Pad sequence using matching non-shifted offsets to preserve phase
                 seq_pad_before = valid_seq_start - seq_start
                 seq_pad_after = seq_end - valid_seq_end
                 seq_t = ('N' * seq_pad_before) + seq_t_slice + ('N' * seq_pad_after)
         else:
-            # negtive strand
+            # negative strand
             if data[1] - data[0] > gene_len:
                 target_start = (int(data[0]) - 1 - n) - P_site
                 target_end = int(data[1]) + n - P_site
@@ -243,16 +256,16 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                 RD1 = RD1[::-1]
                 RD2 = RD2[::-1]
                 
-                # --- SAFE SEQUENCE SLICING & PADDING ---
+                # --- CORRECT SEQUENCE SLICING (NOT SHIFTED BY P_SITE) ---
                 seq_start = int(data[0]) - 1 - n
                 seq_end = int(data[1]) + n
+                
                 valid_seq_start = max(0, seq_start)
                 valid_seq_end = min(len(seq), seq_end)
                 
-                # Slice only valid string bounds
                 seq_t_slice = str(seq[valid_seq_start : valid_seq_end])
                 
-                # Reconstruct padded sequence matching the densities
+                # Pad sequence using matching non-shifted offsets to preserve phase
                 seq_pad_before = valid_seq_start - seq_start
                 seq_pad_after = seq_end - valid_seq_end
                 seq_t = ('N' * seq_pad_before) + seq_t_slice + ('N' * seq_pad_after)
@@ -266,24 +279,48 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                 if codon in Ctable:
                     codons_v[m] = Ctable.index(codon)
 
-            RD1 = sum_adjac(RD1)
-            RD2 = sum_adjac(RD2)
+            RD1_condensed = sum_adjac(RD1)
+            RD2_condensed = sum_adjac(RD2)
+            
+            # Align codon and condensed density lengths exactly (now they will match natively!)
+            min_length = min(len(RD1_condensed), len(codons_v))
+            if len(RD1_condensed) != len(codons_v):
+                RD1_condensed = RD1_condensed[:min_length]
+                RD2_condensed = RD2_condensed[:min_length]
+                codons_v = codons_v[:min_length]
             
             rc1 = 10000*normal
             rc2 = 32
             rc3 = 100
 
             # Trace loop iteration inside window sizes
-            for m in range(int(wsize/2), len(RD1) - int(wsize/2)):
+            for m in range(int(wsize/2), len(RD1_condensed) - int(wsize/2)):
+                # Slice the windows
+                rd1_slice = RD1_condensed[m - int(wsize/2) : m + int(wsize/2)]
+                codon_slice = codons_v[m - int(wsize/2) : m + int(wsize/2)]
+                
+                # STRICT LENGTH CHECK: Only process if slices are exactly the expected window size
+                if len(rd1_slice) != wsize or len(codon_slice) != wsize:
+                    continue
+                
+                # Calculate mean safely
+                mean_slice = RD1_condensed[int(wsize/2) : m + int(wsize/2)]
+                if len(mean_slice) == 0:
+                    mean_val = 0.0
+                else:
+                    mean_val = np.mean(mean_slice)
+
                 # training variables
                 x_c.append(
-                    np.concatenate([np.log2(RD1[m - int(wsize/2) : m + int(wsize/2)] * rc1 + rc2) * rc3,
-                                    np.array([m, np.log2(np.mean(RD1[int(wsize/2) : m + int(wsize/2)]) * rc1 + rc2) * rc3]),
-                                    codons_v[m - int(wsize/2) : m + int(wsize/2)]])
+                    np.concatenate([
+                        np.log2(rd1_slice * rc1 + rc2) * rc3,
+                        np.array([m, np.log2(mean_val * rc1 + rc2) * rc3]),
+                        codon_slice
+                    ])
                 )
                 
                 # prediction variables
-                y_c.append(np.log2(RD2[m] * rc1 + rc2) * rc3)
+                y_c.append(np.log2(RD2_condensed[m] * rc1 + rc2) * rc3)
                 
                 # positions of the calculating codons
                 z_c.append([i, m])
