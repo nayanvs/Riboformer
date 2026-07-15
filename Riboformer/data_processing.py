@@ -206,7 +206,19 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                     RD1 = np.pad(RD1, (pad_before, pad_after), mode='constant', constant_values=0)
                     RD2 = np.pad(RD2, (pad_before, pad_after), mode='constant', constant_values=0)
                 
-                seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
+                # --- SAFE SEQUENCE SLICING & PADDING ---
+                seq_start = int(data[0]) - 1 - n
+                seq_end = int(data[1]) + n
+                valid_seq_start = max(0, seq_start)
+                valid_seq_end = min(len(seq), seq_end)
+                
+                # Slice only valid string bounds
+                seq_t_slice = str(seq[valid_seq_start : valid_seq_end])
+                
+                # Reconstruct padded sequence matching the densities
+                seq_pad_before = valid_seq_start - seq_start
+                seq_pad_after = seq_end - valid_seq_end
+                seq_t = ('N' * seq_pad_before) + seq_t_slice + ('N' * seq_pad_after)
         else:
             # negtive strand
             if data[1] - data[0] > gene_len:
@@ -230,7 +242,20 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                 
                 RD1 = RD1[::-1]
                 RD2 = RD2[::-1]
-                seq_t = seq[int(data[0]) - 1 - n : int(data[1]) + n]
+                
+                # --- SAFE SEQUENCE SLICING & PADDING ---
+                seq_start = int(data[0]) - 1 - n
+                seq_end = int(data[1]) + n
+                valid_seq_start = max(0, seq_start)
+                valid_seq_end = min(len(seq), seq_end)
+                
+                # Slice only valid string bounds
+                seq_t_slice = str(seq[valid_seq_start : valid_seq_end])
+                
+                # Reconstruct padded sequence matching the densities
+                seq_pad_before = valid_seq_start - seq_start
+                seq_pad_after = seq_end - valid_seq_end
+                seq_t = ('N' * seq_pad_before) + seq_t_slice + ('N' * seq_pad_after)
                 seq_t = ''.join(complement.get(base, base) for base in reversed(seq_t))
         
         
