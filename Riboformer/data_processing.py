@@ -272,7 +272,7 @@ def generate_training(my_data2, seq, Dwig1, Dwig2, wsize, Ctable, P_site = 14, t
                 seq_t = ''.join(complement.get(base, base) for base in reversed(seq_t))
         
         
-        if data[1] - data[0] > gene_len and np.mean(RD1) >= RD_thres1:
+        if data[1] - data[0] > gene_len and np.mean(RD1) >= 5.0:
             codons = list(seq_t[n : n + 3] for n in range(0, len(seq_t), 3))
             codons_v = np.zeros((len(codons),))
             for m, codon in enumerate(codons):
