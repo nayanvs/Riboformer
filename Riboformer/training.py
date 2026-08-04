@@ -1,9 +1,22 @@
 import os
-import argparse
+import random
 import numpy as np
-import tensorflow as tf
-from tensorflow import keras
 
+# ------------------------------------------------------------------
+# 1. SET SEEDS BEFORE TF IS INITIALIZED OR IMPORTS ACCUMULATE
+# ------------------------------------------------------------------
+SEED = 42
+
+os.environ['PYTHONHASHSEED'] = str(SEED)
+os.environ['TF_DETERMINISTIC_OPS'] = '1'
+
+random.seed(SEED)
+np.random.seed(SEED)
+
+import tensorflow as tf
+tf.random.set_seed(SEED)
+
+import argparse
 from config import Config
 from model import Riboformer
 
@@ -34,10 +47,8 @@ def main():
 
     args = parser.parse_args()
     
-    
-    # initiate the model & the model configs
+    # Initiate the model & the model configs
     model_config = Config()
-    
     model = Riboformer(model_config)
     
     wsize = model_config.wsize
@@ -46,30 +57,33 @@ def main():
 
     path = os.getcwd()
     parpath = os.path.dirname(path)
-    datapath = parpath + '/datasets/' + args.input_folder + '/'
-    print(f"Current dictionary: {datapath}")
+    datapath = os.path.join(parpath, 'datasets', args.input_folder) + '/'
+    print(f"Current directory: {datapath}")
 
     all_files = os.listdir(datapath)
-    xc_files = [f for f in all_files if f.endswith('xc.txt')]
-    yc_files = [f for f in all_files if f.endswith('yc.txt')]
+    
+    # FIX #1: Use sorted() so file resolution is 100% deterministic on Linux
+    xc_files = sorted([f for f in all_files if f.endswith('xc.txt')])
+    yc_files = sorted([f for f in all_files if f.endswith('yc.txt')])
 
     if len(xc_files) < 1 or len(yc_files) < 1:
-        print("Training data not found. Please use the data_processing.py to generate the input dataset.")
+        print("Training data not found. Please use data_processing.py to generate the input dataset.")
+        return
 
     if len(xc_files) > 1 or len(yc_files) > 1:
-        print("Multiple training datasets exist.")
+        print("Multiple training datasets exist. Using first sorted file.")
 
     x_c = np.loadtxt(datapath + xc_files[0], delimiter="\t")
     y_c = np.loadtxt(datapath + yc_files[0], delimiter="\t")
 
-    x_c[:,:wsize] = x_c[:,:wsize]/100 - 5
+    x_c[:, :wsize] = x_c[:, :wsize]/100 - 5
     y_c = y_c/100 - 5
     
     data_size = x_c.shape[0]
     num_train = int(args.split * data_size)
     num_val = (data_size - num_train) // 2
 
-    # randomly shuffle the data
+    # Shuffling uses np.random.permutation, which is now deterministically seeded above
     indices = np.random.permutation(data_size)
     training_idx, test_idx, val_idx = np.split(indices, [num_train, num_train + num_val])
 
@@ -82,7 +96,7 @@ def main():
     print(len(x_test), "Testing sequences")
 
     x_train = [x_train[:, -wsize:], x_train[:, :wsize]]
-    x_test = [x_test[:, -wsize:], x_test[:,:wsize]]
+    x_test = [x_test[:, -wsize:], x_test[:, :wsize]]
     x_val = [x_val[:, -wsize:], x_val[:, :wsize]]
 
     starter_learning_rate = args.learning
@@ -108,37 +122,42 @@ def main():
         verbose = 1,
     )
 
-    val_acc_per_epoch = history.history['val_loss']
-    best_epoch = val_acc_per_epoch.index(max(val_acc_per_epoch)) + 1
+    # FIX #2: Best epoch for validation loss should be min(), not max()
+    val_loss_per_epoch = history.history['val_loss']
+    best_epoch = val_loss_per_epoch.index(min(val_loss_per_epoch)) + 1
     
     predict_test = model.predict(x_test).reshape(-1)
     predict_train = model.predict(x_train).reshape(-1)
-    
-    print(predict_test.shape)
 
-    model_results = np.zeros((num_val, 2))
-    model_results[:,0] = y_test
-    model_results[:,1] = predict_test
+    # FIX #3: Fix shape mismatch when saving test predictions
+    # y_test and predict_test length equals len(test_idx), not num_val
+    model_results = np.zeros((len(y_test), 2))
+    model_results[:, 0] = y_test
+    model_results[:, 1] = predict_test
 
-    # save the model prediction in the test dataset
+    # Save predictions
     if args.save:
         np.savetxt(datapath + 'model_prediction.txt', model_results, delimiter = '\t')
 
-    # output all the correlations
-    corr = np.corrcoef(predict_test, y_test)[0,1]
+    # Output correlations
+    corr = np.corrcoef(predict_test, y_test)[0, 1]
     print("model prediction", corr)
     
-    corr = np.corrcoef(predict_train, y_train)[0,1]
+    corr = np.corrcoef(predict_train, y_train)[0, 1]
     print("model training", corr)
     
-    corr = np.corrcoef(x_test[1][:num_val, wsize//2], y_test[:num_val])[0,1]
+    corr = np.corrcoef(x_test[1][:, wsize//2], y_test)[0, 1]
     print("original correlation", corr)
 
-    # save the model
+    # Save model output
     if args.save:
-        model.save(parpath + "/models/" + args.output_h5, save_format = 'tf')
+        # Ensure models output directory exists before saving
+        models_dir = os.path.join(parpath, "models")
+        os.makedirs(models_dir, exist_ok=True)
+        model.save(os.path.join(models_dir, args.output_h5), save_format = 'tf')
 
     print("--------------------------------------------------\nfinished!")       
 
 if __name__ == "__main__":
     main()
+    
