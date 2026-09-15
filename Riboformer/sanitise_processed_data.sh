@@ -9,12 +9,21 @@ DEFAULT_DATA_DIR="/lustre/home/nayan/Riboformer/datasets/marmo_trascripts/"
 # Get data_dir from the first argument, or use default
 DATA_DIR="${1:-$DEFAULT_DATA_DIR}"
 
-echo "=========================================="
-echo " Processing Directory: ${DATA_DIR}"
-echo "=========================================="
+# 1. Environment Activation (Moved up so it only runs once)
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate riboformer
 
-# 1. Inspection Step
-python -c "
+# Prevent loop from running if no subdirectories exist
+shopt -s nullglob
+
+# Loop over every immediate subdirectory in DATA_DIR
+for SUBDIR in "${DATA_DIR}"/*/; do
+    echo "=========================================="
+    echo " Processing Directory: ${SUBDIR}"
+    echo "=========================================="
+
+    # 2. Inspection Step
+    python -c "
 import numpy as np, os, sys
 
 data_dir = sys.argv[1]
@@ -41,14 +50,10 @@ for fname in ['xc.txt', 'yc.txt', 'zc.txt']:
     inf_count = sum(1 for l in lines if 'inf' in l.lower())
     print(f'Literal \"nan\" string occurrences: {nan_count}')
     print(f'Literal \"inf\" string occurrences: {inf_count}\n')
-" "$DATA_DIR"
+" "$SUBDIR"
 
-# 2. Environment Activation
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate riboformer
-
-# 3. Sanitization Step
-python -c "
+    # 3. Sanitization Step
+    python -c "
 import os, sys
 
 data_dir = sys.argv[1]
@@ -74,4 +79,6 @@ for fname in ['xc.txt', 'yc.txt']:
         f.writelines(cleaned_lines)
 
     print(f'Successfully sanitized {fname}!')
-" "$DATA_DIR"
+" "$SUBDIR"
+
+done
